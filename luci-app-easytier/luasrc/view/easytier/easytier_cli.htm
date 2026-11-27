@@ -1503,14 +1503,19 @@ function parseForeignNetwork(content) {
 
 	for (var n = 0; n < networks.length; n++) {
 		var net = networks[n];
-		var authorized = net.name !== '' && isAuthorizedPrivateGroup(net.name);
+		// 私组模式未开启时，外来网络本来就正常放行，标"未授权"会误导；
+		// 只有开了私组模式才显示授权徽章和高亮
+		var showAuthBadge = lastPrivateMode === '1' && net.name !== '';
+		var authorized = showAuthBadge && isAuthorizedPrivateGroup(net.name);
 		html += '<div class="et-foreign-network' + (authorized ? ' authorized' : '') + '">';
 		if (net.name) {
 			html += '<div class="et-foreign-network-title">' +
 				'<span><%:Network Name%>: ' + escapeHtml(net.name) + '</span>' +
-				(authorized
-					? '<span class="et-pg-badge"><%:Authorized%></span>'
-					: '<span class="et-pg-badge et-pg-badge-off"><%:Unauthorized%></span>') +
+				(showAuthBadge
+					? (authorized
+						? '<span class="et-pg-badge"><%:Authorized%></span>'
+						: '<span class="et-pg-badge et-pg-badge-off"><%:Unauthorized%></span>')
+					: '') +
 				'</div>';
 		}
 		var hasTable = false;
