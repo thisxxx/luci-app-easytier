@@ -252,6 +252,8 @@ get_etconfig() {
 		port_forward="$(uci -q get easytier.@easytier[0].port_forward)"
 		accept_dns="$(uci -q get easytier.@easytier[0].accept_dns || echo 0)"
 		private_mode="$(uci -q get easytier.@easytier[0].private_mode || echo 0)"
+		# 私组允许列表（DynamicList，多值为空格分隔）
+		private_group="$(uci -q get easytier.@easytier[0].private_group)"
 		quic_proxy="$(uci -q get easytier.@easytier[0].quic_proxy || echo 0)"
 		quic_input="$(uci -q get easytier.@easytier[0].quic_input || echo 0)"
 		foreign_relay_bps_limit="$(uci -q get easytier.@easytier[0].foreign_relay_bps_limit)"
@@ -610,6 +612,20 @@ start_et() {
 				[ "$proxy_forward" = "0" ] || core_cmd="${core_cmd} --proxy-forward-by-system"
 				[ "$accept_dns" = "0" ] || core_cmd="${core_cmd} --accept-dns true"
 				[ "$private_mode" = "0" ] || core_cmd="${core_cmd} --private-mode true"
+				# 私组允许列表：FULL 版 easytier-core 支持，可重复传 --private-group NAME#SECRET
+				# 多值写法参照 vpn_portal_clients：先按单条处理，再从 /etc/config/easytier 逐条展开
+				if [ -n "$private_group" ]; then
+					if [ "$private_mode" = "0" ]; then
+						echo "$(date '+%Y-%m-%d %H:%M:%S') easytier : 已配置私组列表但未开启私有模式，私组不生效" >>/tmp/easytier.log
+					fi
+					if [ "$(grep "list private_group" /etc/config/easytier | awk '{print $3}' | wc -l)" -eq 1 ]; then
+						core_cmd="${core_cmd} --private-group $(shell_quote "$private_group")"
+					else
+						for private_group_entry in $(cat /etc/config/easytier | grep 'list private_group' | awk -F 'list private_group' '{print $2}' | sed "s/'/\n/g" | tr -d " ' "); do
+							core_cmd="${core_cmd} --private-group $(shell_quote "$private_group_entry")"
+						done
+					fi
+				fi
 				[ "$quic_proxy" = "0" ] || core_cmd="${core_cmd} --enable-quic-proxy"
 				[ "$quic_input" = "0" ] || core_cmd="${core_cmd} --disable-quic-input"
 				[ -z "$foreign_relay_bps_limit" ] || core_cmd="${core_cmd} --foreign-relay-bps-limit $foreign_relay_bps_limit"

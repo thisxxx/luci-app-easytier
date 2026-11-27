@@ -1522,3 +1522,65 @@ msgstr ""
 
 msgid "Allow this web gateway instance to relay data traffic"
 msgstr ""
+
+msgid "Private Group Allow List"
+msgstr ""
+
+msgid ""
+"Allowed foreign networks for the FULL version of easytier-core, one entry per "
+"network, in the form NAME#SECRET. NAME is the foreign network name to allow; "
+"SECRET is optional and, when present, must match the foreign network secret "
+"(without it, matching is by name only).<br>This option only takes effect when "
+"\"Enable Private Mode\" is enabled.<br>Note: LuCI DynamicList cannot hide "
+"individual entries, so the whole NAME#SECRET string is stored in plain text "
+"in /etc/config/easytier; avoid using a sensitive secret here. (--private-group "
+"parameter)"
+msgstr ""
+
+msgid "Private group entry cannot be empty"
+msgstr ""
+
+msgid "Private group entry cannot contain spaces"
+msgstr ""
+
+msgid "Invalid private group, expected NAME#SECRET with at most one # separator"
+msgstr ""
+
+msgid "Private Groups"
+msgstr ""
+
+msgid "Global Foreign Networks"
+msgstr ""
+
+msgid "Peer Connections"
+msgstr ""
+
+msgid "Connections"
+msgstr ""
+
+msgid "RX Bytes"
+msgstr ""
+
+msgid "TX Bytes"
+msgstr ""
+
+msgid "Remote Address"
+msgstr ""
+
+msgid "Latency (us)"
+msgstr ""
+
+msgid "Private Mode Enabled"
+msgstr ""
+
+msgid "Private Mode Disabled"
+msgstr ""
+
+msgid "No foreign networks found"
+msgstr ""
+
+msgid "Authorized"
+msgstr ""
+
+msgid "Unauthorized"
+msgstr ""

@@ -606,6 +606,8 @@ local CONNINFO_CLI_PARTS = {
 	stun = "stun",
 	peer_center = "peer-center",
 	vpn_portal = "vpn-portal",
+	foreign_network = "peer list-foreign",
+	global_foreign_network = "peer list-global-foreign",
 	proxy = "proxy",
 	acl = "acl stats",
 	mapped_listener = "mapped-listener",
@@ -641,6 +643,33 @@ local function write_conninfo_cache(name, data)
 	end
 end
 
+-- 读取当前配置的私组名单，只保留 # 前面的网络名，供连接信息页高亮已授权的外来网络。
+-- DynamicList 在 UCI 里是 list 类型：单条时 uci:get 返回字符串，多条时返回表。
+local function get_private_group_names()
+	local uci = require "luci.model.uci".cursor()
+	local groups = uci:get("easytier", "@easytier[0]", "private_group")
+	local names, seen = {}, {}
+	local function add(entry)
+		if type(entry) ~= "string" then return end
+		local name = entry:match("^%s*([^#]+)")
+		if name then
+			name = name:gsub("^%s+", ""):gsub("%s+$", "")
+			if name ~= "" and not seen[name] then
+				seen[name] = true
+				names[#names + 1] = name
+			end
+		end
+	end
+	if type(groups) == "table" then
+		for _, entry in ipairs(groups) do
+			add(entry)
+		end
+	else
+		add(groups)
+	end
+	return names
+end
+
 function act_conninfo()
 	local e = {}
 	local uci = require "luci.model.uci".cursor()
@@ -668,6 +697,12 @@ function act_conninfo()
 		for name in pairs(CONNINFO_LOCAL_PARTS) do
 			want_local[name] = true
 		end
+	end
+
+	-- 外来网络分区需要对照私组名单高亮，名单和私有模式状态随本次响应一起返回
+	if want_cli.foreign_network or want_cli.global_foreign_network then
+		e.private_group_names = get_private_group_names()
+		e.private_mode = uci:get_first("easytier", "easytier", "private_mode") or "0"
 	end
 
 	local process_status = luci.sys.exec("pgrep easytier-core")

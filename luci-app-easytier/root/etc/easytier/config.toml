@@ -27,5 +27,10 @@ uri = "tcp://public.easytier.top:11010"
 # virtual_ip = "10.14.14.1/24"
 # groups = []
 
+# 私组允许列表（仅 FULL 版 easytier-core 支持；需 instance flags 里 private_mode = true）
+# [[private_group]]
+# network_name = "z"
+# network_secret = "xxx"   # 可选，省略则只按名字匹配
+
 
 

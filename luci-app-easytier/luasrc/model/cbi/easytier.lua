@@ -482,6 +482,42 @@ private_mode = s:taboption("privacy", Flag, "private_mode", translate("Enable Pr
                 .. "relay via this node. (--private-mode parameter)"))
 private_mode:depends("etcmd", "etcmd")
 
+-- FULL 版 easytier-core 才支持私组；lite 版忽略此参数，这里把限制写进说明文字
+private_group = s:taboption("privacy", DynamicList, "private_group", translate("Private Group Allow List"),
+        translate("Allowed foreign networks for the FULL version of easytier-core, one entry per network, in the form "
+                .. "NAME#SECRET. NAME is the foreign network name to allow; SECRET is optional and, when present, must "
+                .. "match the foreign network secret (without it, matching is by name only).<br>"
+                .. "This option only takes effect when \"Enable Private Mode\" is enabled.<br>"
+                .. "Note: LuCI DynamicList cannot hide individual entries, so the whole NAME#SECRET string is stored "
+                .. "in plain text in /etc/config/easytier; avoid using a sensitive secret here. (--private-group parameter)"))
+private_group.placeholder = "mynetwork#secret"
+private_group.validate = function(self, value, section)
+    if type(value) == "table" then
+        local i
+        for i = 1, #value do
+            local item = value[i] and tostring(value[i]):match("^%s*(.-)%s*$") or ""
+            if item == "" then
+                return nil, translate("Private group entry cannot be empty")
+            end
+            if item:find("%s") then
+                return nil, translate("Private group entry cannot contain spaces")
+            end
+            -- NAME 必填，#SECRET 可选，且最多只能有一个 # 分隔符
+            local first = item:find("#", 1, true)
+            if first then
+                if item:find("#", first + 1, true) then
+                    return nil, translate("Invalid private group, expected NAME#SECRET with at most one # separator")
+                end
+            end
+            if not item:match("^[^#]+") then
+                return nil, translate("Invalid private group, expected NAME#SECRET with at most one # separator")
+            end
+        end
+    end
+    return value
+end
+private_group:depends("etcmd", "etcmd")
+
 foreign_relay_bps_limit = s:taboption("privacy", Value, "foreign_relay_bps_limit", translate("Forwarding Rate"),
         translate("the maximum bps limit for foreign network relay, default is no limit. unit: BPS (bytes per second). "
                 .. "(--foreign-relay-bps-limit parameter)"))

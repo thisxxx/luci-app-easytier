@@ -573,6 +573,106 @@ local uci = require 'luci.model.uci'.cursor()
 		height: 36px;
 	}
 }
+
+/* 私组 / 外来网络 */
+.et-pg-summary {
+	display: flex;
+	flex-wrap: wrap;
+	gap: 6px 18px;
+	padding: 10px 14px;
+	margin-bottom: 12px;
+	font-size: 12px;
+	color: var(--text-secondary);
+	background: var(--tab-hover);
+	border: 1px solid var(--border-color);
+	border-radius: 8px;
+}
+
+.et-foreign-network {
+	border-left: 3px solid var(--border-color);
+	padding: 8px 14px;
+	margin-bottom: 12px;
+}
+
+.et-foreign-network.authorized {
+	border-left-color: var(--success);
+}
+
+.et-foreign-network-title {
+	display: flex;
+	align-items: center;
+	flex-wrap: wrap;
+	gap: 8px;
+	font-weight: 600;
+	color: var(--text-primary);
+	margin-bottom: 6px;
+}
+
+.et-pg-badge {
+	display: inline-block;
+	padding: 2px 8px;
+	border-radius: 10px;
+	font-size: 11px;
+	font-weight: 500;
+	color: #fff;
+	background: var(--success);
+}
+
+.et-pg-badge-off {
+	background: var(--text-secondary);
+}
+
+.et-pg-inline-badge {
+	color: var(--success);
+	font-weight: 600;
+}
+
+.et-foreign-field {
+	display: flex;
+	flex-wrap: wrap;
+	gap: 10px;
+	padding: 3px 0;
+	font-size: 13px;
+	border-bottom: 1px solid var(--border-color);
+}
+
+.et-foreign-field span:first-child {
+	min-width: 120px;
+	color: var(--text-secondary);
+}
+
+.et-foreign-field span:last-child {
+	color: var(--text-primary);
+	word-break: break-all;
+}
+
+.et-foreign-conns {
+	margin-top: 6px;
+}
+
+.et-foreign-conn {
+	display: flex;
+	flex-wrap: wrap;
+	gap: 6px 12px;
+	padding: 4px 8px;
+	font-size: 12px;
+	color: var(--text-secondary);
+	background: var(--tab-hover);
+	border-radius: 4px;
+	margin-bottom: 4px;
+}
+
+.et-foreign-conn-addr {
+	font-family: monospace;
+	color: var(--text-primary);
+}
+
+.et-foreign-raw {
+	font-size: 12px;
+	color: var(--text-secondary);
+	white-space: pre-wrap;
+	word-break: break-all;
+}
 </style>
 
 <div class="et-conninfo-container">
@@ -595,6 +695,8 @@ local uci = require 'luci.model.uci'.cursor()
 			<button class="et-tab" data-tab="stun"><%:STUN%></button>
 			<button class="et-tab" data-tab="peercenter"><%:Peer Center%></button>
 			<button class="et-tab" data-tab="vpnportal"><%:VPN Portal%></button>
+			<button class="et-tab" data-tab="foreignnetwork"><%:Private Groups%></button>
+			<button class="et-tab" data-tab="globalforeignnetwork"><%:Global Foreign Networks%></button>
 			<button class="et-tab" data-tab="proxy"><%:Proxy%></button>
 			<button class="et-tab" data-tab="acl"><%:ACL%></button>
 			<button class="et-tab" data-tab="mappedlistener"><%:Mapped Listener%></button>
@@ -640,6 +742,18 @@ local uci = require 'luci.model.uci'.cursor()
 		</div>
 	</div>
 	<div class="et-tab-content" id="tab_vpnportal">
+		<div class="et-loading">
+			<div class="et-loading-spinner"></div>
+			<%:Collecting data...%>
+		</div>
+	</div>
+	<div class="et-tab-content" id="tab_foreignnetwork">
+		<div class="et-loading">
+			<div class="et-loading-spinner"></div>
+			<%:Collecting data...%>
+		</div>
+	</div>
+	<div class="et-tab-content" id="tab_globalforeignnetwork">
 		<div class="et-loading">
 			<div class="et-loading-spinner"></div>
 			<%:Collecting data...%>
@@ -852,6 +966,14 @@ var translations = {
 	
 	// 标签字段翻译
 	"network_name": "<%:Network Name%>",
+	"Network Name": "<%:Network Name%>",
+	"peer_id": "<%:Peer ID%>",
+	"peer_conn_count": "<%:Peer Connections%>",
+	"conns": "<%:Connections%>",
+	"rx_bytes": "<%:RX Bytes%>",
+	"tx_bytes": "<%:TX Bytes%>",
+	"remote_addr": "<%:Remote Address%>",
+	"latency_us": "<%:Latency (us)%>",
 	"dst_peer_id": "<%:Destination Peer ID%>",
 	"src_peer_id": "<%:Source Peer ID%>",
 	"method_name": "<%:Method Name%>",
@@ -951,6 +1073,8 @@ var connInfoSections = [
 	{id: 'stun', key: 'stun'},
 	{id: 'peercenter', key: 'peer_center'},
 	{id: 'vpnportal', key: 'vpn_portal'},
+	{id: 'foreignnetwork', key: 'foreign_network'},
+	{id: 'globalforeignnetwork', key: 'global_foreign_network'},
 	{id: 'proxy', key: 'proxy'},
 	{id: 'acl', key: 'acl'},
 	{id: 'mappedlistener', key: 'mapped_listener'},
@@ -965,6 +1089,9 @@ var connInfoQueue = [];
 var connInfoBusy = false;
 // 最近一次响应中的配置文件内容，供"命令行"分区直接使用
 var lastConfigFile = null;
+// 最近一次响应中的私组名单与私有模式状态，供外来网络分区高亮使用
+var lastPrivateGroupNames = [];
+var lastPrivateMode = '0';
 
 // ACL 统计是 core 直接输出的英文结构体文本（core 侧没有多语言），
 // 字段名单独放在这里精确匹配，避免 name / bytes 这类通用词影响其它卡片
@@ -1277,6 +1404,136 @@ function parseTable(content, tabName) {
 	return html;
 }
 
+// ---- 私组 / 外来网络 ----
+// CLI 的 list-foreign / list-global-foreign 输出按外来网络分组，这里把每个网络的
+// peer_id、连接数、每条连接的 rx/tx/latency 展开显示，并对出现在私组允许列表里的
+// 网络名高亮。不同版本 CLI 可能输出表格或文本，两种格式都兼容，无法解析时退回原文。
+function isAuthorizedPrivateGroup(name) {
+	for (var i = 0; i < lastPrivateGroupNames.length; i++) {
+		if (lastPrivateGroupNames[i] === name) return true;
+	}
+	return false;
+}
+
+function renderForeignConnList(raw) {
+	var open = raw.indexOf('[');
+	var close = raw.lastIndexOf(']');
+	var body = (open !== -1 && close > open) ? raw.substring(open + 1, close) : raw;
+	var items = body.split(',').map(function(s) { return s.trim(); }).filter(function(s) { return s !== ''; });
+	if (items.length === 0) return '';
+
+	var html = '<div class="et-foreign-conns">';
+	for (var i = 0; i < items.length; i++) {
+		var fields = items[i].split('/');
+		if (fields.length >= 4) {
+			// 从右往左取字段，避免远端地址中的 :// 被误切分
+			var latency = fields.pop().trim();
+			var tx = fields.pop().trim();
+			var rx = fields.pop().trim();
+			var addr = fields.join('/').trim();
+			html += '<div class="et-foreign-conn">' +
+				'<span class="et-foreign-conn-addr"><%:Remote Address%>: ' + escapeHtml(addr) + '</span>' +
+				'<span><%:RX Bytes%>: ' + escapeHtml(rx) + '</span>' +
+				'<span><%:TX Bytes%>: ' + escapeHtml(tx) + '</span>' +
+				'<span><%:Latency (us)%>: ' + escapeHtml(latency) + '</span>' +
+				'</div>';
+		} else {
+			html += '<div class="et-foreign-conn et-foreign-raw">' + escapeHtml(items[i]) + '</div>';
+		}
+	}
+	return html + '</div>';
+}
+
+function renderForeignLine(line) {
+	var text = line.replace(/^\s*[-*•]\s*/, '').trim();
+
+	var conns = text.match(/^conns\s*[:：]\s*(.*)$/i);
+	if (conns) return renderForeignConnList(conns[1]);
+
+	var peer = text.match(/^peer_id\s*[:：]\s*(.*)$/i);
+	var count = text.match(/^peer_conn_count\s*[:：]\s*(.*)$/i);
+	if (peer || count) {
+		var label = peer ? '<%:Peer ID%>' : '<%:Peer Connections%>';
+		var value = peer ? peer[1] : count[1];
+		return '<div class="et-foreign-field"><span>' + label + '</span><span>' + escapeHtml(value.trim()) + '</span></div>';
+	}
+
+	var kv = text.match(/^([A-Za-z_][\w\s]*)\s*[:：]\s*(.*)$/);
+	if (kv) {
+		return '<div class="et-foreign-field"><span>' + escapeHtml(tr(kv[1].trim())) + '</span><span>' + escapeHtml(kv[2].trim()) + '</span></div>';
+	}
+	return '<div class="et-foreign-raw">' + escapeHtml(text) + '</div>';
+}
+
+function parseForeignNetwork(content) {
+	if (!content || content.trim() === '') {
+		return '<div class="et-empty"><%:No data available%></div>';
+	}
+	if (content.indexOf('错误：') === 0 || content.indexOf('no running instances found') !== -1 ||
+	    content.indexOf('failed to get peer manager client') !== -1 || content.indexOf('Connection refused') !== -1) {
+		return '<div class="et-error">' + escapeHtml(content) + '</div>';
+	}
+
+	var names = lastPrivateGroupNames.length ? lastPrivateGroupNames.map(escapeHtml).join(', ') : '-';
+	var html = '<div class="et-pg-summary">' +
+		'<div><%:Private Group Allow List%>: ' + names + '</div>' +
+		'<div>' + (lastPrivateMode === '1' ? '<%:Private Mode Enabled%>' : '<%:Private Mode Disabled%>') + '</div>' +
+		'</div>';
+
+	var lines = content.split(/\r?\n/).filter(function(l) { return l.trim() !== ''; });
+	var networks = [];
+	var current = null;
+	for (var i = 0; i < lines.length; i++) {
+		var match = lines[i].match(/Network\s+Name\s*[:：]\s*(.*)$/i);
+		if (match) {
+			current = { name: match[1].trim(), lines: [] };
+			networks.push(current);
+			continue;
+		}
+		if (!current) {
+			current = { name: '', lines: [] };
+			networks.push(current);
+		}
+		current.lines.push(lines[i]);
+	}
+
+	if (networks.length === 0) {
+		return html + '<div class="et-empty"><%:No foreign networks found%></div>';
+	}
+
+	for (var n = 0; n < networks.length; n++) {
+		var net = networks[n];
+		var authorized = net.name !== '' && isAuthorizedPrivateGroup(net.name);
+		html += '<div class="et-foreign-network' + (authorized ? ' authorized' : '') + '">';
+		if (net.name) {
+			html += '<div class="et-foreign-network-title">' +
+				'<span><%:Network Name%>: ' + escapeHtml(net.name) + '</span>' +
+				(authorized
+					? '<span class="et-pg-badge"><%:Authorized%></span>'
+					: '<span class="et-pg-badge et-pg-badge-off"><%:Unauthorized%></span>') +
+				'</div>';
+		}
+		var hasTable = false;
+		for (var t = 0; t < net.lines.length; t++) {
+			if (net.lines[t].indexOf('|') !== -1) { hasTable = true; break; }
+		}
+		if (hasTable) {
+			var tableHtml = parseTable(net.lines.join('\n'), 'foreign_network');
+			if (authorized && net.name) {
+				var escapedName = escapeHtml(net.name);
+				tableHtml = tableHtml.split(escapedName).join('<span class="et-pg-inline-badge">' + escapedName + '</span>');
+			}
+			html += tableHtml;
+		} else {
+			for (var r = 0; r < net.lines.length; r++) {
+				html += renderForeignLine(net.lines[r]);
+			}
+		}
+		html += '</div>';
+	}
+	return html;
+}
+
 function switchTab(tabName) {
 	var tabs = document.querySelectorAll('.et-tab');
 	var contents = document.querySelectorAll('.et-tab-content');
@@ -1364,6 +1621,12 @@ function pumpConnInfoQueue() {
 			if (typeof data.config_file === 'string') {
 				lastConfigFile = data.config_file;
 			}
+			if (data.private_group_names !== undefined) {
+				lastPrivateGroupNames = data.private_group_names;
+			}
+			if (data.private_mode !== undefined) {
+				lastPrivateMode = data.private_mode;
+			}
 			for (var i = 0; i < keys.length; i++) {
 				connInfoLoaded[keys[i]] = true;
 			}
@@ -1427,7 +1690,11 @@ function updateConnInfo(data) {
 	connInfoSections.forEach(function(sec) {
 		var el = document.getElementById('tab_' + sec.id);
 		if (el && data[sec.key] !== undefined) {
-			el.innerHTML = parseTable(data[sec.key], sec.id);
+			if (sec.id === 'foreignnetwork' || sec.id === 'globalforeignnetwork') {
+				el.innerHTML = parseForeignNetwork(data[sec.key]);
+			} else {
+				el.innerHTML = parseTable(data[sec.key], sec.id);
+			}
 			el.setAttribute('data-loaded', '1');
 		}
 	});

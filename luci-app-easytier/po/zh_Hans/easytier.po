@@ -2386,3 +2386,69 @@ msgstr "网关转发数据"
 
 msgid "Allow this web gateway instance to relay data traffic"
 msgstr "允许本 Web 网关实例转发数据流量"
+
+msgid "Private Group Allow List"
+msgstr "私组允许列表"
+
+msgid ""
+"Allowed foreign networks for the FULL version of easytier-core, one entry per "
+"network, in the form NAME#SECRET. NAME is the foreign network name to allow; "
+"SECRET is optional and, when present, must match the foreign network secret "
+"(without it, matching is by name only).<br>This option only takes effect when "
+"\"Enable Private Mode\" is enabled.<br>Note: LuCI DynamicList cannot hide "
+"individual entries, so the whole NAME#SECRET string is stored in plain text "
+"in /etc/config/easytier; avoid using a sensitive secret here. (--private-group "
+"parameter)"
+msgstr ""
+"仅 FULL 版 easytier-core 支持的外来网络允许列表，每个网络一条，格式为 NAME#SECRET。"
+"NAME 为允许的外来网络名；SECRET 可选，填写时须与外来网络的密钥一致（不填则仅按网络名匹配）。"
+"<br>需开启“启用私有模式”才会生效。<br>注意：LuCI 动态列表无法隐藏单个条目，整条 NAME#SECRET "
+"会以明文保存在 /etc/config/easytier 中，请勿在此填写敏感密钥。（--private-group 参数）"
+
+msgid "Private group entry cannot be empty"
+msgstr "私组条目不能为空"
+
+msgid "Private group entry cannot contain spaces"
+msgstr "私组条目不能包含空格"
+
+msgid "Invalid private group, expected NAME#SECRET with at most one # separator"
+msgstr "私组格式不正确，应为 NAME#SECRET，且最多只能有一个 # 分隔符"
+
+msgid "Private Groups"
+msgstr "私组 / 外来网络"
+
+msgid "Global Foreign Networks"
+msgstr "全局外来网络"
+
+msgid "Peer Connections"
+msgstr "连接数"
+
+msgid "Connections"
+msgstr "连接列表"
+
+msgid "RX Bytes"
+msgstr "接收字节"
+
+msgid "TX Bytes"
+msgstr "发送字节"
+
+msgid "Remote Address"
+msgstr "远端地址"
+
+msgid "Latency (us)"
+msgstr "延迟（微秒）"
+
+msgid "Private Mode Enabled"
+msgstr "私有模式已开启"
+
+msgid "Private Mode Disabled"
+msgstr "私有模式未开启，私组不生效"
+
+msgid "No foreign networks found"
+msgstr "未发现外来网络"
+
+msgid "Authorized"
+msgstr "已授权"
+
+msgid "Unauthorized"
+msgstr "未授权"
