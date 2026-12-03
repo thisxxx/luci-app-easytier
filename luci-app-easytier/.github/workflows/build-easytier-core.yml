@@ -1,0 +1,63 @@
+name: Build EasyTier core (musl)
+
+# EasyTier fork 自身的 Actions 被 GitHub 关掉了，这里借 LuCI 仓库当构建机，
+# 只编 x86_64-unknown-linux-musl 的 easytier-core / easytier-cli。
+on:
+  workflow_dispatch:
+    inputs:
+      source_ref:
+        description: EasyTier 仓库的分支/提交
+        default: pg12-hostname
+        required: true
+  push:
+    branches:
+      - ci/build-core
+
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    env:
+      SOURCE_REPO: thisxxx/EasyTier
+    steps:
+      - name: Checkout EasyTier source
+        uses: actions/checkout@v5
+        with:
+          repository: thisxxx/EasyTier
+          ref: ${{ inputs.source_ref || 'pg12-hostname' }}
+          fetch-depth: 1
+
+      - name: Install Rust toolchain
+        run: |
+          rustup toolchain install 1.95 --profile minimal --target x86_64-unknown-linux-musl
+          rustup default 1.95
+          rustc --version
+
+      - name: Install build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -qqy build-essential mold musl-tools pkg-config
+
+      - name: Setup protoc
+        uses: arduino/setup-protoc@v3
+        with:
+          version: "35.1"
+          repo-token: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Build
+        env:
+          CC_x86_64_unknown_linux_musl: musl-gcc
+        run: |
+          mkdir -p easytier-gui/dist
+          cargo build --release --locked --target x86_64-unknown-linux-musl \
+            -p easytier --features jemalloc
+
+      - name: Show size
+        run: ls -l target/x86_64-unknown-linux-musl/release/easytier-core target/x86_64-unknown-linux-musl/release/easytier-cli
+
+      - name: Upload artifact
+        uses: actions/upload-artifact@v5
+        with:
+          name: easytier-core-musl
+          path: |
+            target/x86_64-unknown-linux-musl/release/easytier-core
+            target/x86_64-unknown-linux-musl/release/easytier-cli
