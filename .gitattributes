@@ -1,0 +1,9 @@
+# LuCI templates and Lua sources must stay LF: template.lua cannot handle CR
+*.htm text eol=lf
+*.lua text eol=lf
+*.sh text eol=lf
+*.json text eol=lf
+*.toml text eol=lf
+*.po text eol=lf
+*.pot text eol=lf
+*.py text eol=lf

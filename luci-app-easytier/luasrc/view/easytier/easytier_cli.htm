@@ -1092,6 +1092,8 @@ var lastConfigFile = null;
 // 最近一次响应中的私组名单与私有模式状态，供外来网络分区高亮使用
 var lastPrivateGroupNames = [];
 var lastPrivateMode = '0';
+// peer_id -> {hostname, ipv4}，由后端随外来网络分区一起返回，供私组表格显示
+var lastPeerAddrMap = {};
 
 // ACL 统计是 core 直接输出的英文结构体文本（core 侧没有多语言），
 // 字段名单独放在这里精确匹配，避免 name / bytes 这类通用词影响其它卡片
@@ -1465,6 +1467,27 @@ function renderForeignLine(line) {
 	return '<div class="et-foreign-raw">' + escapeHtml(text) + '</div>';
 }
 
+// 把 conns: [ ... ] 里的字段抽出来，支持多条连接（换行/分号拼接）
+function parseForeignConns(raw) {
+	var conns = [];
+	var items = raw.split(/[;\n]/);
+	for (var i = 0; i < items.length; i++) {
+		var s = items[i].trim().replace(/^\[|\]$/g, '').trim();
+		if (!s) continue;
+		var get = function(key) {
+			var m = s.match(new RegExp(key + '\\s*[:：]\\s*([^,]+)', 'i'));
+			return m ? m[1].trim() : '';
+		};
+		conns.push({
+			addr: get('remote_addr'),
+			rx: get('rx_bytes'),
+			tx: get('tx_bytes'),
+			lat: get('latency_us')
+		});
+	}
+	return conns;
+}
+
 function parseForeignNetwork(content) {
 	if (!content || content.trim() === '') {
 		return '<div class="et-empty"><%:No data available%></div>';
@@ -1480,31 +1503,50 @@ function parseForeignNetwork(content) {
 		'<div>' + (lastPrivateMode === '1' ? '<%:Private Mode Enabled%>' : '<%:Private Mode Disabled%>') + '</div>' +
 		'</div>';
 
-	var lines = content.split(/\r?\n/).filter(function(l) { return l.trim() !== ''; });
+	var lines = content.split(/\r?\n/);
 	var networks = [];
-	var current = null;
+	var currentNet = null;
+	var currentPeer = null;
 	for (var i = 0; i < lines.length; i++) {
-		var match = lines[i].match(/Network\s+Name\s*[:：]\s*(.*)$/i);
-		if (match) {
-			current = { name: match[1].trim(), lines: [] };
-			networks.push(current);
+		var line = lines[i].trim();
+		if (!line) continue;
+		var m = line.match(/^(?:\d+\s+)?Network\s+Name\s*[:：]\s*(.*)$/i);
+		if (m) {
+			currentNet = { name: m[1].trim(), peers: [], others: [] };
+			networks.push(currentNet);
+			currentPeer = null;
 			continue;
 		}
-		if (!current) {
-			current = { name: '', lines: [] };
-			networks.push(current);
+		if (!currentNet) {
+			currentNet = { name: '', peers: [], others: [] };
+			networks.push(currentNet);
 		}
-		current.lines.push(lines[i]);
+		// CLI 实际把 peer_id / peer_conn_count / conns 放在同一行，
+		// 先切出 peer_id，再从同一行里取 conns
+		var pm = line.match(/peer_id\s*[:：]\s*(\d+)/i);
+		if (pm) {
+			currentPeer = { id: pm[1].trim(), conns: [] };
+			currentNet.peers.push(currentPeer);
+			var cm = line.match(/conns\s*[:：]\s*(.*)$/i);
+			if (cm) currentPeer.conns = currentPeer.conns.concat(parseForeignConns(cm[1]));
+			continue;
+		}
+		var cm2 = line.match(/^\s*conns\s*[:：]\s*(.*)$/i);
+		if (cm2 && currentPeer) {
+			currentPeer.conns = currentPeer.conns.concat(parseForeignConns(cm2[1]));
+			continue;
+		}
+		currentNet.others.push(line);
 	}
 
 	if (networks.length === 0) {
 		return html + '<div class="et-empty"><%:No foreign networks found%></div>';
 	}
 
+	// 按 route info 的表格样式：一行一个 peer
+	var headers = ['<%:Network Name%>', 'IPv4', '<%:Hostname%>', '<%:Peer ID%>', '<%:Remote Address%>', 'RX', 'TX', '<%:Latency (us)%>'];
 	for (var n = 0; n < networks.length; n++) {
 		var net = networks[n];
-		// 私组模式未开启时，外来网络本来就正常放行，标"未授权"会误导；
-		// 只有开了私组模式才显示授权徽章和高亮
 		var showAuthBadge = lastPrivateMode === '1' && net.name !== '';
 		var authorized = showAuthBadge && isAuthorizedPrivateGroup(net.name);
 		html += '<div class="et-foreign-network' + (authorized ? ' authorized' : '') + '">';
@@ -1518,21 +1560,32 @@ function parseForeignNetwork(content) {
 					: '') +
 				'</div>';
 		}
-		var hasTable = false;
-		for (var t = 0; t < net.lines.length; t++) {
-			if (net.lines[t].indexOf('|') !== -1) { hasTable = true; break; }
+		if (net.peers.length > 0) {
+			html += '<div class="et-table-container"><table class="et-table"><thead><tr>';
+			for (var h = 0; h < headers.length; h++) html += '<th>' + headers[h] + '</th>';
+			html += '</tr></thead><tbody>';
+			for (var p = 0; p < net.peers.length; p++) {
+				var peer = net.peers[p];
+				var info = lastPeerAddrMap[peer.id] || {};
+				var conns = peer.conns.length ? peer.conns : [{ addr: '', rx: '', tx: '', lat: '' }];
+				for (var c = 0; c < conns.length; c++) {
+					var conn = conns[c];
+					html += '<tr>';
+					html += '<td>' + (c === 0 ? escapeHtml(net.name) : '') + '</td>';
+					html += '<td>' + (c === 0 ? escapeHtml(info.ipv4 || '-') : '') + '</td>';
+					html += '<td>' + (c === 0 ? escapeHtml(info.hostname || '-') : '') + '</td>';
+					html += '<td>' + (c === 0 ? escapeHtml(peer.id) : '') + '</td>';
+					html += '<td>' + escapeHtml(conn.addr || '-') + '</td>';
+					html += '<td>' + escapeHtml(conn.rx || '-') + '</td>';
+					html += '<td>' + escapeHtml(conn.tx || '-') + '</td>';
+					html += '<td>' + escapeHtml(conn.lat || '-') + '</td>';
+					html += '</tr>';
+				}
+			}
+			html += '</tbody></table></div>';
 		}
-		if (hasTable) {
-			var tableHtml = parseTable(net.lines.join('\n'), 'foreign_network');
-			if (authorized && net.name) {
-				var escapedName = escapeHtml(net.name);
-				tableHtml = tableHtml.split(escapedName).join('<span class="et-pg-inline-badge">' + escapedName + '</span>');
-			}
-			html += tableHtml;
-		} else {
-			for (var r = 0; r < net.lines.length; r++) {
-				html += renderForeignLine(net.lines[r]);
-			}
+		for (var o = 0; o < net.others.length; o++) {
+			html += renderForeignLine(net.others[o]);
 		}
 		html += '</div>';
 	}
@@ -1631,6 +1684,9 @@ function pumpConnInfoQueue() {
 			}
 			if (data.private_mode !== undefined) {
 				lastPrivateMode = data.private_mode;
+			}
+			if (data.peer_addr_map !== undefined) {
+				lastPeerAddrMap = data.peer_addr_map || {};
 			}
 			for (var i = 0; i < keys.length; i++) {
 				connInfoLoaded[keys[i]] = true;

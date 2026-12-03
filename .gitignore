@@ -1,0 +1,4 @@
+# Python cache
+_easytier.zh-cn.lmo
+__pycache__/
+*.pyc

@@ -703,6 +703,8 @@ function act_conninfo()
 	if want_cli.foreign_network or want_cli.global_foreign_network then
 		e.private_group_names = get_private_group_names()
 		e.private_mode = uci:get_first("easytier", "easytier", "private_mode") or "0"
+		-- list-foreign 只给 peer_id，不给 hostname / 虚拟 IP，且这些外来 peer
+		-- 不在本网络 peer/route 表里。CLI 能拿到的就只有这些，前端对缺失列显示 '-'。
 	end
 
 	local process_status = luci.sys.exec("pgrep easytier-core")
