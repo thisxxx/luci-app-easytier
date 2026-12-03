@@ -10,7 +10,7 @@ import io, os, re, struct, sys, tarfile, gzip, datetime
 HERE = os.path.dirname(os.path.abspath(__file__))
 APP = os.path.join(HERE, "luci-app-easytier")
 OUT_DIR = r"D:\luci-app-easytier"
-VERSION = "2.7.0-pg4"
+VERSION = "2.7.0-pg12"
 # 把 easytier-core / easytier-cli 放进这个目录即可一并打进 ipk（可选）
 BIN_DIR = os.environ.get("ET_BIN_DIR") or os.path.join(OUT_DIR, "bin")
 

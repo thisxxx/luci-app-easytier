@@ -127,17 +127,16 @@ local uci = require 'luci.model.uci'.cursor()
 	background: var(--text-primary);
 }
 
-/* 标签多：默认 14 个标签单行等分，字号与左右间距由 fitTabs() 按实际宽度自动收缩 */
+/* 标签多：固定两行，每行等分宽度；字号与左右间距由 fitTabs() 按列宽自动计算 */
 .et-tabs {
-	display: flex;
-	flex-wrap: nowrap;
+	display: grid;
+	grid-template-columns: repeat(var(--tab-cols, 7), minmax(0, 1fr));
 	min-width: 0;
 	--tab-fs: 13px;
 	--tab-pad: 8px;
 }
 
 .et-tab {
-	flex: 1 1 0;
 	min-width: 0;
 	padding: 12px var(--tab-pad);
 	cursor: pointer;
@@ -1869,10 +1868,10 @@ function updateConnInfo(data) {
 	});
 }
 
-// 标签栏自适应：14 个标签平均分配宽度，字号与左右间距按可用宽度收缩。
-// 单行等分放得下就用单行；到最小字号仍放不下（例如英文长标签）才折行。
+// 标签栏自适应：固定排两行，每行等分成若干列，再按列宽算字号与左右间距。
+// 列数 = ceil(标签数 / 2)，14 个标签就是 7 列 × 2 行。
 var TAB_FS_MAX = 13;
-var TAB_FS_MIN = 9;
+var TAB_FS_MIN = 8;
 
 function fitTabs() {
 	var box = document.querySelector('.et-tabs');
@@ -1880,33 +1879,31 @@ function fitTabs() {
 	var tabs = box.querySelectorAll('.et-tab');
 	if (!tabs.length) return;
 
-	function overflowCount(fs) {
-		var pad = Math.max(3, Math.round(fs * 0.55));
+	// 等分两行：每行列数相同，最后一行不足也保持同样列宽
+	var cols = Math.ceil(tabs.length / 2);
+	box.style.setProperty('--tab-cols', cols);
+
+	// 从最大字号往下试，第一个不溢出的字号就是要用的字号；间距跟着字号缩
+	var fs = TAB_FS_MAX;
+	for (; fs >= TAB_FS_MIN; fs -= 0.5) {
+		var pad = Math.max(2, Math.round(fs * 0.5));
 		box.style.setProperty('--tab-fs', fs + 'px');
 		box.style.setProperty('--tab-pad', pad + 'px');
-		var bad = 0;
+		var overflow = false;
 		for (var i = 0; i < tabs.length; i++) {
-			if (tabs[i].scrollWidth > tabs[i].clientWidth + 1) bad++;
+			// scrollWidth 含内边距，clientWidth 也含内边距，比内容是否超出列宽
+			if (tabs[i].scrollWidth > tabs[i].clientWidth + 1) {
+				overflow = true;
+				break;
+			}
 		}
-		return bad;
+		if (!overflow) break;
 	}
-
-	// 1) 单行等分
-	box.style.flexWrap = 'nowrap';
-	for (var i = 0; i < tabs.length; i++) tabs[i].style.flex = '1 1 0';
-
-	var fs = TAB_FS_MAX;
-	var fits = overflowCount(fs) === 0;
-	while (!fits && fs > TAB_FS_MIN) {
-		fs -= 0.5;
-		fits = overflowCount(fs) === 0;
+	if (fs < TAB_FS_MIN) {
+		// 最小字号仍放不下：定在最小字号，靠省略号收尾
+		box.style.setProperty('--tab-fs', TAB_FS_MIN + 'px');
+		box.style.setProperty('--tab-pad', '2px');
 	}
-	if (fits) return;
-
-	// 2) 到最小字号仍放不下：折行，按内容宽度均分
-	box.style.flexWrap = 'wrap';
-	for (var j = 0; j < tabs.length; j++) tabs[j].style.flex = '1 1 auto';
-	overflowCount(12);
 }
 
 // 初始化TAB切换事件
