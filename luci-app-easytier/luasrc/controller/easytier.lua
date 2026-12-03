@@ -643,9 +643,106 @@ local function write_conninfo_cache(name, data)
 	end
 end
 
+-- 判断 easytier-core 是否以配置文件模式启动：从 /proc/<pid>/cmdline 读取参数，
+-- 返回 -c / --config-file 指向的绝对路径；命令行模式或读不到时返回 nil。
+-- 据此决定是否解析 config.toml，避免误读遗留配置文件。
+local function get_core_config_path()
+	local pids = safe_exec("pgrep easytier-core")
+	if pids == "" then return nil end
+	for pid in pids:gmatch("%S+") do
+		local content = safe_read_file("/proc/" .. pid .. "/cmdline")
+		if content then
+			-- /proc/<pid>/cmdline 的参数以 NUL 分隔。Lua 5.1 的模式串在 C 层以 NUL 结尾，
+			-- 不能直接写 [^\0]，必须用 %z 匹配 NUL 字节。
+			local args = {}
+			for arg in content:gmatch("[^%z]+") do
+				args[#args + 1] = arg
+			end
+			for i = 1, #args do
+				local arg = args[i]
+				if arg == "-c" or arg == "--config-file" then
+					local path = args[i + 1]
+					if path and path:match("^/") then return path end
+				else
+					local path = arg:match("^%-%-config%-file=(.+)$")
+					if path and path:match("^/") then return path end
+				end
+			end
+		end
+	end
+	return nil
+end
+
+-- 轻量解析 config.toml：把 [[private_group]] 里的 network_name 和可选 network_secret
+-- 拼成 NAME#SECRET（供 # 前缀匹配复用并去重），并读取 [flags] 下的 private_mode，
+-- 映射为 "1" / "0"（兼容 true/false 与 1/0）。兼容注释行、行内 # 注释、空格和 CRLF；
+-- 文件不存在时返回空名单与 "0"。
+local function parse_toml_private_config(path)
+	local entries, seen = {}, {}
+	local private_mode = "0"
+	local content = safe_read_file(path)
+	if not content then return entries, private_mode end
+
+	local section = ""
+	local cur_name, cur_secret = nil, nil
+
+	local function flush_group()
+		if cur_name and cur_name ~= "" then
+			local entry = cur_name
+			if cur_secret and cur_secret ~= "" then
+				entry = entry .. "#" .. cur_secret
+			end
+			if not seen[entry] then
+				seen[entry] = true
+				entries[#entries + 1] = entry
+			end
+		end
+		cur_name, cur_secret = nil, nil
+	end
+
+	for line in content:gmatch("[^\r\n]+") do
+		line = line:gsub("^%s+", ""):gsub("%s+$", "")
+		if line ~= "" and line:sub(1, 1) ~= "#" then
+			local code = line:match("^([^#]*)"):gsub("^%s+", ""):gsub("%s+$", "")
+			if code ~= "" then
+				local double = code:match("^%[%[(.-)%]%]$")
+				if double then double = double:gsub("%s", "") end
+				local single = not double and code:match("^%[(.-)%]$")
+				if single then single = single:gsub("%s", "") end
+				if double then
+					flush_group()
+					section = "[[" .. double .. "]]"
+				elseif single then
+					flush_group()
+					section = "[" .. single .. "]"
+				else
+					local key, value = code:match("^([%w_]+)%s*=%s*(.-)$")
+					if key then
+						value = value:gsub("^%s+", ""):gsub("%s+$", "")
+						local quoted = value:match('^"(.*)"$') or value:match("^'(.*)'$")
+						if quoted then value = quoted end
+						if section == "[[private_group]]" then
+							if key == "network_name" then
+								cur_name = value
+							elseif key == "network_secret" then
+								cur_secret = value
+							end
+						elseif section == "[flags]" and key == "private_mode" then
+							private_mode = (value == "true" or value == "1") and "1" or "0"
+						end
+					end
+				end
+			end
+		end
+	end
+	flush_group()
+	return entries, private_mode
+end
+
 -- 读取当前配置的私组名单，只保留 # 前面的网络名，供连接信息页高亮已授权的外来网络。
 -- DynamicList 在 UCI 里是 list 类型：单条时 uci:get 返回字符串，多条时返回表。
-local function get_private_group_names()
+-- extra_entries 为可选的额外条目（来自 config.toml），会与 UCI 条目合并后统一去重。
+local function get_private_group_names(extra_entries)
 	local uci = require "luci.model.uci".cursor()
 	local groups = uci:get("easytier", "@easytier[0]", "private_group")
 	local names, seen = {}, {}
@@ -666,6 +763,11 @@ local function get_private_group_names()
 		end
 	else
 		add(groups)
+	end
+	if type(extra_entries) == "table" then
+		for _, entry in ipairs(extra_entries) do
+			add(entry)
+		end
 	end
 	return names
 end
@@ -699,12 +801,22 @@ function act_conninfo()
 		end
 	end
 
-	-- 外来网络分区需要对照私组名单高亮，名单和私有模式状态随本次响应一起返回
+	-- 外来网络分区需要对照私组名单高亮，名单和私有模式状态随本次响应一起返回。
+	-- core 以 -c/--config-file 启动时私组实际写在 config.toml 里（UCI 中没有对应项），
+	-- 此时解析 config.toml；命令行模式仍读 UCI，避免误读遗留配置文件。
 	if want_cli.foreign_network or want_cli.global_foreign_network then
-		e.private_group_names = get_private_group_names()
-		e.private_mode = uci:get_first("easytier", "easytier", "private_mode") or "0"
-		-- list-foreign 只给 peer_id，不给 hostname / 虚拟 IP，且这些外来 peer
-		-- 不在本网络 peer/route 表里。CLI 能拿到的就只有这些，前端对缺失列显示 '-'。
+		local config_path = get_core_config_path()
+		if config_path then
+			local toml_entries, toml_mode = parse_toml_private_config(config_path)
+			e.private_group_names = get_private_group_names(toml_entries)
+			e.private_mode = toml_mode
+		else
+			e.private_group_names = get_private_group_names()
+			e.private_mode = uci:get_first("easytier", "easytier", "private_mode") or "0"
+		end
+		-- list-foreign 现在会带上该外来网络 OSPF 路由表里的 hostname / 虚拟 IP
+		-- （见 pg12 起 easytier-cli 的 peer list-foreign 输出）。外来 peer 是每网络
+		-- 独立身份，本网络的 peer/route 表里查不到它们，所以只能靠这一路数据。
 	end
 
 	local process_status = luci.sys.exec("pgrep easytier-core")

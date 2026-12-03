@@ -106,7 +106,7 @@ local uci = require 'luci.model.uci'.cursor()
 .et-tabs-container {
 	background: var(--card-bg);
 	border-bottom: 1px solid var(--border-color);
-	overflow-x: auto;
+	overflow: hidden;
 }
 
 .et-tabs-container::-webkit-scrollbar {
@@ -127,24 +127,32 @@ local uci = require 'luci.model.uci'.cursor()
 	background: var(--text-primary);
 }
 
+/* 标签多：默认 14 个标签单行等分，字号与左右间距由 fitTabs() 按实际宽度自动收缩 */
 .et-tabs {
 	display: flex;
-	min-width: max-content;
+	flex-wrap: nowrap;
+	min-width: 0;
+	--tab-fs: 13px;
+	--tab-pad: 8px;
 }
 
 .et-tab {
-	padding: 16px 24px;
+	flex: 1 1 0;
+	min-width: 0;
+	padding: 12px var(--tab-pad);
 	cursor: pointer;
 	border: none;
 	background: none;
 	color: var(--text-secondary);
-	font-size: 14px;
+	font-size: var(--tab-fs);
+	text-align: center;
 	font-weight: 600;
 	white-space: nowrap;
+	overflow: hidden;
+	text-overflow: ellipsis;
 	border-bottom: 3px solid transparent;
 	transition: all 0.3s cubic-bezier(0.4, 0, 0.2, 1);
 	position: relative;
-	overflow: hidden;
 }
 
 .et-tab::before {
@@ -416,8 +424,8 @@ local uci = require 'luci.model.uci'.cursor()
 	}
 	
 	.et-tab {
-		padding: 12px 16px;
-		font-size: 13px;
+		padding: 10px var(--tab-pad, 6px);
+		font-size: var(--tab-fs, 12px);
 	}
 	
 	.et-tab-content {
@@ -1500,7 +1508,6 @@ function parseForeignNetwork(content) {
 	var names = lastPrivateGroupNames.length ? lastPrivateGroupNames.map(escapeHtml).join(', ') : '-';
 	var html = '<div class="et-pg-summary">' +
 		'<div><%:Private Group Allow List%>: ' + names + '</div>' +
-		'<div>' + (lastPrivateMode === '1' ? '<%:Private Mode Enabled%>' : '<%:Private Mode Disabled%>') + '</div>' +
 		'</div>';
 
 	var lines = content.split(/\r?\n/);
@@ -1523,9 +1530,16 @@ function parseForeignNetwork(content) {
 		}
 		// CLI 实际把 peer_id / peer_conn_count / conns 放在同一行，
 		// 先切出 peer_id，再从同一行里取 conns
+		// CLI 把 peer_id / hostname / ipv4 / peer_conn_count / conns 放在同一行。
+		// hostname / ipv4 来自该外来网络自己的 OSPF 路由表（外来 peer 是独立身份，
+		// 本网络的 peer 列表里查不到），所以优先用这一行里的值。
 		var pm = line.match(/peer_id\s*[:：]\s*(\d+)/i);
 		if (pm) {
-			currentPeer = { id: pm[1].trim(), conns: [] };
+			currentPeer = { id: pm[1].trim(), conns: [], hostname: '', ipv4: '' };
+			var hm = line.match(/hostname\s*[:：]\s*([^,]*)/i);
+			if (hm) currentPeer.hostname = hm[1].trim();
+			var im = line.match(/ipv4\s*[:：]\s*([^,]*)/i);
+			if (im) currentPeer.ipv4 = im[1].trim();
 			currentNet.peers.push(currentPeer);
 			var cm = line.match(/conns\s*[:：]\s*(.*)$/i);
 			if (cm) currentPeer.conns = currentPeer.conns.concat(parseForeignConns(cm[1]));
@@ -1567,13 +1581,15 @@ function parseForeignNetwork(content) {
 			for (var p = 0; p < net.peers.length; p++) {
 				var peer = net.peers[p];
 				var info = lastPeerAddrMap[peer.id] || {};
+				var peerIpv4 = (peer.ipv4 && peer.ipv4 !== '-') ? peer.ipv4 : (info.ipv4 || '-');
+				var peerHostname = (peer.hostname && peer.hostname !== '-') ? peer.hostname : (info.hostname || '-');
 				var conns = peer.conns.length ? peer.conns : [{ addr: '', rx: '', tx: '', lat: '' }];
 				for (var c = 0; c < conns.length; c++) {
 					var conn = conns[c];
 					html += '<tr>';
 					html += '<td>' + (c === 0 ? escapeHtml(net.name) : '') + '</td>';
-					html += '<td>' + (c === 0 ? escapeHtml(info.ipv4 || '-') : '') + '</td>';
-					html += '<td>' + (c === 0 ? escapeHtml(info.hostname || '-') : '') + '</td>';
+					html += '<td>' + (c === 0 ? escapeHtml(peerIpv4) : '') + '</td>';
+					html += '<td>' + (c === 0 ? escapeHtml(peerHostname) : '') + '</td>';
 					html += '<td>' + (c === 0 ? escapeHtml(peer.id) : '') + '</td>';
 					html += '<td>' + escapeHtml(conn.addr || '-') + '</td>';
 					html += '<td>' + escapeHtml(conn.rx || '-') + '</td>';
@@ -1589,6 +1605,96 @@ function parseForeignNetwork(content) {
 		}
 		html += '</div>';
 	}
+	return html;
+}
+
+// list-global-foreign 的输出格式与 list-foreign 完全不同：按 Peer ID 分组，
+// 每个 peer 下面跟若干行 "Network Name: X, Last Updated: "...", Version: N, PeerIds: [...]"。
+// 这里把每个「peer + network」渲染成一行 route info 风格的表格；PeerIds 只统计
+// 数量不逐个展开，避免长列表把表格撑破容器。
+function parseGlobalForeignNetwork(content) {
+	if (!content || content.trim() === '') {
+		return '<div class="et-empty"><%:No data available%></div>';
+	}
+	if (content.indexOf('错误：') === 0 || content.indexOf('no running instances found') !== -1 ||
+	    content.indexOf('failed to get peer manager client') !== -1 || content.indexOf('Connection refused') !== -1) {
+		return '<div class="et-error">' + escapeHtml(content) + '</div>';
+	}
+
+	var lines = content.split(/\r?\n/);
+	var rows = [];
+	var currentPeerId = '';
+	for (var i = 0; i < lines.length; i++) {
+		var line = lines[i].trim();
+		if (!line) continue;
+
+		var pm = line.match(/^Peer\s+ID\s*[:：]\s*(\d+)/i);
+		if (pm) {
+			currentPeerId = pm[1];
+			continue;
+		}
+
+		var nm = line.match(/^Network\s+Name\s*[:：]\s*(.*)$/i);
+		if (!nm) continue;
+		var rest = nm[1];
+
+		// 用惰性匹配先切出网络名，再逐个取字段，避免把整行塞进 Network Name 列。
+		var name = rest.trim();
+		var lastUpdated = '';
+		var lm = rest.match(/^(.*?),\s*Last\s+Updated\s*[:：]\s*"([^"]*)"/i);
+		if (lm) {
+			name = lm[1].trim();
+			lastUpdated = lm[2];
+			rest = rest.substring(lm[0].length);
+		}
+
+		var version = '';
+		var vm = rest.match(/,\s*Version\s*[:：]\s*(\d+)/i);
+		if (vm) {
+			version = vm[1];
+			rest = rest.substring(vm[0].length);
+		}
+
+		var peerCount = 0;
+		var im = rest.match(/,\s*PeerIds\s*[:：]\s*\[([^\]]*)\]/i);
+		if (im) {
+			var ids = im[1].split(',').map(function(s) { return s.trim(); }).filter(function(s) { return s !== ''; });
+			peerCount = ids.length;
+		}
+
+		rows.push({
+			peerId: currentPeerId,
+			name: name,
+			lastUpdated: lastUpdated,
+			version: version,
+			peerCount: peerCount
+		});
+	}
+
+	if (rows.length === 0) {
+		return '<div class="et-empty"><%:No foreign networks found%></div>';
+	}
+
+	var html = '<div class="et-table-container"><table class="et-table"><thead><tr>';
+	html += '<th><%:Peer ID%></th>';
+	html += '<th><%:Network Name%></th>';
+	html += '<th>Peer Count</th>';
+	html += '<th><%:Version%></th>';
+	html += '<th>Last Updated</th>';
+	html += '</tr></thead><tbody>';
+	for (var r = 0; r < rows.length; r++) {
+		var row = rows[r];
+		// 同一个 Peer ID 的多行只在首行显示 ID，方便按 peer 分组阅读
+		var showPeerId = r === 0 || rows[r - 1].peerId !== row.peerId;
+		html += '<tr>';
+		html += '<td>' + (showPeerId ? escapeHtml(row.peerId || '-') : '') + '</td>';
+		html += '<td>' + escapeHtml(row.name || '-') + '</td>';
+		html += '<td>' + escapeHtml(row.peerCount) + '</td>';
+		html += '<td>' + escapeHtml(row.version || '-') + '</td>';
+		html += '<td>' + escapeHtml(row.lastUpdated || '-') + '</td>';
+		html += '</tr>';
+	}
+	html += '</tbody></table></div>';
 	return html;
 }
 
@@ -1751,14 +1857,56 @@ function updateConnInfo(data) {
 	connInfoSections.forEach(function(sec) {
 		var el = document.getElementById('tab_' + sec.id);
 		if (el && data[sec.key] !== undefined) {
-			if (sec.id === 'foreignnetwork' || sec.id === 'globalforeignnetwork') {
+			if (sec.id === 'foreignnetwork') {
 				el.innerHTML = parseForeignNetwork(data[sec.key]);
+			} else if (sec.id === 'globalforeignnetwork') {
+				el.innerHTML = parseGlobalForeignNetwork(data[sec.key]);
 			} else {
 				el.innerHTML = parseTable(data[sec.key], sec.id);
 			}
 			el.setAttribute('data-loaded', '1');
 		}
 	});
+}
+
+// 标签栏自适应：14 个标签平均分配宽度，字号与左右间距按可用宽度收缩。
+// 单行等分放得下就用单行；到最小字号仍放不下（例如英文长标签）才折行。
+var TAB_FS_MAX = 13;
+var TAB_FS_MIN = 9;
+
+function fitTabs() {
+	var box = document.querySelector('.et-tabs');
+	if (!box) return;
+	var tabs = box.querySelectorAll('.et-tab');
+	if (!tabs.length) return;
+
+	function overflowCount(fs) {
+		var pad = Math.max(3, Math.round(fs * 0.55));
+		box.style.setProperty('--tab-fs', fs + 'px');
+		box.style.setProperty('--tab-pad', pad + 'px');
+		var bad = 0;
+		for (var i = 0; i < tabs.length; i++) {
+			if (tabs[i].scrollWidth > tabs[i].clientWidth + 1) bad++;
+		}
+		return bad;
+	}
+
+	// 1) 单行等分
+	box.style.flexWrap = 'nowrap';
+	for (var i = 0; i < tabs.length; i++) tabs[i].style.flex = '1 1 0';
+
+	var fs = TAB_FS_MAX;
+	var fits = overflowCount(fs) === 0;
+	while (!fits && fs > TAB_FS_MIN) {
+		fs -= 0.5;
+		fits = overflowCount(fs) === 0;
+	}
+	if (fits) return;
+
+	// 2) 到最小字号仍放不下：折行，按内容宽度均分
+	box.style.flexWrap = 'wrap';
+	for (var j = 0; j < tabs.length; j++) tabs[j].style.flex = '1 1 auto';
+	overflowCount(12);
 }
 
 // 初始化TAB切换事件
@@ -1776,6 +1924,16 @@ document.addEventListener('DOMContentLoaded', function() {
 		});
 	});
 	
+	// 标签栏自适应（等分 + 字号/间距自动收缩）
+	fitTabs();
+	window.addEventListener('load', fitTabs);
+	window.setTimeout(fitTabs, 300);
+	var tabFitTimer = null;
+	window.addEventListener('resize', function() {
+		if (tabFitTimer) window.clearTimeout(tabFitTimer);
+		tabFitTimer = window.setTimeout(fitTabs, 120);
+	});
+
 	// 加载贡献者
 	loadContributors();
 
